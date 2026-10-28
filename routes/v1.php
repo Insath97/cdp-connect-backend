@@ -30,6 +30,7 @@ use App\Http\Controllers\V1\WelcomeCallController;
 use App\Http\Controllers\V1\LegalController;
 use App\Http\Controllers\V1\BillingController;
 use App\Http\Controllers\V1\ExpiredBusinessController;
+use App\Http\Controllers\V1\InvestmentNocController;
 // use App\Http\Controllers\V1\RenewalController;
 use Illuminate\Support\Facades\Route;
 
@@ -143,12 +144,19 @@ Route::middleware(['auth:api'])->prefix('v1')->group(function () {
     Route::post('investment-payouts/sync-legacy', [InvestmentPayoutController::class, 'generateLegacyPayouts']);
     Route::patch('investment-payouts/{id}/status', [InvestmentPayoutController::class, 'updateStatus']);
 
-    // Aliases for expired-investments
-    Route::get('expired-investments', [ExpiredBusinessController::class, 'index']);
-    Route::get('expired-investments/{id}', [ExpiredBusinessController::class, 'show']);
-    Route::post('expired-investments/{id}/payment', [ExpiredBusinessController::class, 'updatePayment']);
-    Route::patch('expired-investments/{id}/status', [ExpiredBusinessController::class, 'updatePayment']);
-    Route::post('expired-investments/sync', [ExpiredBusinessController::class, 'syncExpiredBusiness']);
+    // Expired Business Routes
+    Route::get('expired-business', [ExpiredBusinessController::class, 'index']);
+    Route::post('expired-business/sync', [ExpiredBusinessController::class, 'syncExpiredBusiness']);
+    Route::get('expired-business/{id}', [ExpiredBusinessController::class, 'show']);
+    Route::post('expired-business/{id}/send-otp', [ExpiredBusinessController::class, 'sendOtp']);
+    Route::post('expired-business/{id}/verify-investment', [ExpiredBusinessController::class, 'verifyInvestment']);
+    Route::get('expired-business/{id}/noc', [ExpiredBusinessController::class, 'getNocCertificate']);
+    Route::post('expired-business/{id}/payment', [ExpiredBusinessController::class, 'updatePayment']);
+    Route::patch('expired-business/{id}/status', [ExpiredBusinessController::class, 'updatePayment']);
+
+    // Investment NOC Routes
+    Route::get('investment-nocs', [InvestmentNocController::class, 'index']);
+    Route::get('investment-nocs/{id}', [InvestmentNocController::class, 'show']);
 
     Route::get('target-progress', [TargetProgressController::class, 'index']);
     Route::get('target-progress/{period_key}', [TargetProgressController::class, 'show']);

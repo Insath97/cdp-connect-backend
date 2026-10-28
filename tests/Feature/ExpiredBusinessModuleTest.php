@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Branch;
 use App\Models\Customer;
 use App\Models\CustomerBankDetail;
+use App\Models\CustomerOtp;
 use App\Models\ExpiredInvestment;
 use App\Models\Investment;
 use App\Models\InvestmentProduct;
@@ -33,13 +34,13 @@ class ExpiredBusinessModuleTest extends TestCase
 
         // Create permissions
         $permissions = [
-            'Expired Business Index',
-            'Expired Business Update',
             'Expired Investment Index',
             'Expired Investment Update',
+            'Expired Investment Verify',
+            'Expired Investment Sync',
         ];
         foreach ($permissions as $p) {
-            Permission::firstOrCreate(['name' => $p, 'guard_name' => 'api'], ['group_name' => 'Expired Business Management Permissions']);
+            Permission::firstOrCreate(['name' => $p, 'guard_name' => 'api'], ['group_name' => 'Expired Investment Management Permissions']);
         }
 
         $superAdminRole = Role::firstOrCreate(['name' => 'Super Admin', 'guard_name' => 'api']);
@@ -256,6 +257,7 @@ class ExpiredBusinessModuleTest extends TestCase
             'branch_id' => $investment->branch_id,
             'investment_amount' => $investment->investment_amount,
             'status' => 'unpaid',
+            'verification_status' => 'verified',
         ]);
 
         $fakeFile = UploadedFile::fake()->image('payment_receipt.jpg', 600, 400);
@@ -304,6 +306,7 @@ class ExpiredBusinessModuleTest extends TestCase
             'branch_id' => $investment->branch_id,
             'investment_amount' => $investment->investment_amount,
             'status' => 'unpaid',
+            'verification_status' => 'verified',
         ]);
 
         $response = $this->withHeaders($this->adminHeaders())
@@ -404,15 +407,94 @@ class ExpiredBusinessModuleTest extends TestCase
     }
 
     /** @test */
-    public function test_alias_route_expired_investments_works_identically()
+    public function test_it_sends_otp_and_enforces_3_minute_rate_limiting()
     {
-        $investment = $this->createInvestment('expired', 800000.00);
+        $investment = $this->createInvestment('expired', 350000.00);
+        $settlement = ExpiredInvestment::create([
+            'investment_id' => $investment->id,
+            'customer_id' => $investment->customer_id,
+            'branch_id' => $investment->branch_id,
+            'investment_amount' => $investment->investment_amount,
+            'status' => 'unpaid',
+            'verification_status' => 'pending',
+        ]);
 
+        // First OTP request - should succeed
+        $response1 = $this->withHeaders($this->adminHeaders())
+            ->postJson("/api/v1/expired-business/{$settlement->id}/send-otp");
+
+        $response1->assertStatus(200)
+            ->assertJsonPath('status', 'success')
+            ->assertJsonPath('data.resend_available_in_seconds', 180);
+
+        // Immediate second OTP request - should be rate-limited by 3-minute (180s) rule
+        $response2 = $this->withHeaders($this->adminHeaders())
+            ->postJson("/api/v1/expired-business/{$settlement->id}/send-otp");
+
+        $response2->assertStatus(429)
+            ->assertJsonPath('status', 'error')
+            ->assertJsonStructure(['data' => ['retry_after_seconds']]);
+    }
+
+    /** @test */
+    public function test_it_verifies_otp_and_transitions_verification_status_to_verified()
+    {
+        $investment = $this->createInvestment('expired', 400000.00);
+        $settlement = ExpiredInvestment::create([
+            'investment_id' => $investment->id,
+            'customer_id' => $investment->customer_id,
+            'branch_id' => $investment->branch_id,
+            'investment_amount' => $investment->investment_amount,
+            'status' => 'unpaid',
+            'verification_status' => 'pending',
+        ]);
+
+        // Create an active OTP in customer_otps table
+        CustomerOtp::create([
+            'customer_id' => $this->customer->id,
+            'id_number' => $this->customer->id_number,
+            'otp' => '654321',
+            'expires_at' => now()->addMinutes(10),
+            'attempts' => 0,
+        ]);
+
+        // Verify with correct OTP and witness details
         $response = $this->withHeaders($this->adminHeaders())
-            ->getJson('/api/v1/expired-investments');
+            ->postJson("/api/v1/expired-business/{$settlement->id}/verify-investment", [
+                'otp' => '654321',
+                'witness_one_name' => 'Saman Kumara',
+                'witness_one_nic' => '198812345678',
+                'witness_two_name' => 'Nimal Jayawardena',
+                'witness_two_nic' => '199298765432',
+                'send_sms' => true,
+                'change_account_number' => false,
+            ]);
 
         $response->assertStatus(200)
             ->assertJsonPath('status', 'success')
-            ->assertJsonPath('stats.total_expired_count', 1);
+            ->assertJsonPath('data.verification_status', 'verified')
+            ->assertJsonPath('noc.witness_one_name', 'Saman Kumara')
+            ->assertJsonPath('noc.witness_two_name', 'Nimal Jayawardena');
+
+        $settlement->refresh();
+        $this->assertEquals('verified', $settlement->verification_status);
+        $this->assertNotNull($settlement->verified_at);
+        $this->assertEquals($this->adminUser->id, $settlement->verified_by);
+
+        // Verify NOC record exists in database
+        $this->assertDatabaseHas('investment_nocs', [
+            'investment_id' => $investment->id,
+            'witness_one_name' => 'Saman Kumara',
+            'witness_two_name' => 'Nimal Jayawardena',
+            'verification_status' => 'verified',
+        ]);
+
+        // Test GET NOC Certificate endpoint
+        $nocResponse = $this->withHeaders($this->adminHeaders())
+            ->getJson("/api/v1/expired-business/{$settlement->id}/noc");
+
+        $nocResponse->assertStatus(200)
+            ->assertJsonPath('status', 'success')
+            ->assertJsonPath('data.noc.witness_one_name', 'Saman Kumara');
     }
 }

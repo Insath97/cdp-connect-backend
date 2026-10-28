@@ -183,11 +183,15 @@ class PermissionsSeeder extends Seeder
             /* Renewal Management */
             ['name' => 'Renewal Index', 'group_name' => 'Renewal Management Permissions'],
 
-            /* Expired Business Management */
-            ['name' => 'Expired Business Index', 'group_name' => 'Expired Business Management Permissions'],
-            ['name' => 'Expired Business Update', 'group_name' => 'Expired Business Management Permissions'],
+            /* Expired Investment Management */
             ['name' => 'Expired Investment Index', 'group_name' => 'Expired Investment Management Permissions'],
             ['name' => 'Expired Investment Update', 'group_name' => 'Expired Investment Management Permissions'],
+            ['name' => 'Expired Investment Verify', 'group_name' => 'Expired Investment Management Permissions'],
+            ['name' => 'Expired Investment Sync', 'group_name' => 'Expired Investment Management Permissions'],
+
+            /* NOC Management */
+            ['name' => 'NOC Index', 'group_name' => 'NOC Management Permissions'],
+            ['name' => 'NOC Show', 'group_name' => 'NOC Management Permissions'],
         ];
 
         foreach ($permissions as $permission) {

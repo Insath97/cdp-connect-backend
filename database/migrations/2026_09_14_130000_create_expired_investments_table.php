@@ -3,8 +3,6 @@
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
-use Spatie\Permission\Models\Permission;
-use Spatie\Permission\Models\Role;
 
 return new class extends Migration
 {
@@ -30,31 +28,6 @@ return new class extends Migration
                 $table->timestamps();
             });
         }
-
-        // Create Permissions
-        $permissions = [
-            ['name' => 'Expired Business Index', 'group_name' => 'Expired Business Management Permissions', 'guard_name' => 'api'],
-            ['name' => 'Expired Business Update', 'group_name' => 'Expired Business Management Permissions', 'guard_name' => 'api'],
-            ['name' => 'Expired Investment Index', 'group_name' => 'Expired Investment Management Permissions', 'guard_name' => 'api'],
-            ['name' => 'Expired Investment Update', 'group_name' => 'Expired Investment Management Permissions', 'guard_name' => 'api'],
-        ];
-
-        foreach ($permissions as $permission) {
-            Permission::firstOrCreate(
-                ['name' => $permission['name'], 'guard_name' => $permission['guard_name']],
-                ['group_name' => $permission['group_name']]
-            );
-        }
-
-        $superAdmin = Role::where('name', 'Super Admin')->first();
-        if ($superAdmin) {
-            $superAdmin->givePermissionTo([
-                'Expired Business Index',
-                'Expired Business Update',
-                'Expired Investment Index',
-                'Expired Investment Update',
-            ]);
-        }
     }
 
     /**
@@ -62,23 +35,6 @@ return new class extends Migration
      */
     public function down(): void
     {
-        $superAdmin = Role::where('name', 'Super Admin')->first();
-        if ($superAdmin) {
-            $superAdmin->revokePermissionTo([
-                'Expired Business Index',
-                'Expired Business Update',
-                'Expired Investment Index',
-                'Expired Investment Update',
-            ]);
-        }
-
-        Permission::whereIn('name', [
-            'Expired Business Index',
-            'Expired Business Update',
-            'Expired Investment Index',
-            'Expired Investment Update',
-        ])->delete();
-
         Schema::dropIfExists('expired_investments');
     }
 };

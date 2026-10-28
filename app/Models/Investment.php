@@ -149,4 +149,9 @@ class Investment extends Model
     {
         return $this->hasOne(ExpiredInvestment::class);
     }
+
+    public function noc()
+    {
+        return $this->hasOne(InvestmentNoc::class);
+    }
 }

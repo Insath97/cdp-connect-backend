@@ -15,6 +15,14 @@ class ExpiredInvestment extends Model
         'branch_id',
         'investment_amount',
         'status',
+        'verification_status',
+        'verified_at',
+        'verified_by',
+        'is_account_changed',
+        'old_account_number',
+        'new_account_number',
+        'bank_name',
+        'branch_name',
         'payment_method',
         'transaction_number',
         'remarks',
@@ -26,6 +34,8 @@ class ExpiredInvestment extends Model
     protected $casts = [
         'investment_amount' => 'decimal:2',
         'paid_at' => 'datetime',
+        'verified_at' => 'datetime',
+        'is_account_changed' => 'boolean',
     ];
 
     public function investment()
@@ -46,5 +56,15 @@ class ExpiredInvestment extends Model
     public function paidBy()
     {
         return $this->belongsTo(User::class, 'paid_by');
+    }
+
+    public function verifiedBy()
+    {
+        return $this->belongsTo(User::class, 'verified_by');
+    }
+
+    public function noc()
+    {
+        return $this->hasOne(InvestmentNoc::class, 'investment_id', 'investment_id');
     }
 }
