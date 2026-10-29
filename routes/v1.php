@@ -31,6 +31,7 @@ use App\Http\Controllers\V1\LegalController;
 use App\Http\Controllers\V1\BillingController;
 use App\Http\Controllers\V1\ExpiredBusinessController;
 use App\Http\Controllers\V1\InvestmentNocController;
+use App\Http\Controllers\V1\ChannelController;
 // use App\Http\Controllers\V1\RenewalController;
 use Illuminate\Support\Facades\Route;
 
@@ -85,6 +86,12 @@ Route::middleware(['auth:api'])->prefix('v1')->group(function () {
     Route::get('branches/list', [BranchController::class, 'getAvailableBranches']);
     Route::apiResource('branches', BranchController::class);
     Route::patch('branches/{id}/toggle-status', [BranchController::class, 'toggleStatus']);
+
+    Route::get('channels/list', [ChannelController::class, 'getAvailableChannels']);
+    Route::get('channels/available-heads', [ChannelController::class, 'getAvailableHeads']);
+    Route::apiResource('channels', ChannelController::class);
+    Route::patch('channels/{id}/toggle-status', [ChannelController::class, 'toggleStatus']);
+    Route::patch('channels/{id}/channel-head', [ChannelController::class, 'changeHead']);
 
     Route::get('users/hierarchy-list', [UserController::class, 'getHierarchyUsersByBranch']);
     Route::get('users/list', [UserController::class, 'getAvailableUsers']);

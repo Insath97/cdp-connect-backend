@@ -146,6 +146,11 @@ class User extends Authenticatable implements JWTSubject, MustVerifyEmail
         return $this->hasOne(Customer::class, 'customer_id');
     }
 
+    public function headedChannel()
+    {
+        return $this->hasOne(Channel::class, 'channel_head_id');
+    }
+
     /* Helper Methods */
 
     /**

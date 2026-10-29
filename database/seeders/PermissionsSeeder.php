@@ -73,6 +73,14 @@ class PermissionsSeeder extends Seeder
             ['name' => 'Branch Delete', 'group_name' => 'Branch Management Permissions'],
             ['name' => 'Branch Toggle Status', 'group_name' => 'Branch Management Permissions'],
 
+            /* Channel Management */
+            ['name' => 'Channel Index', 'group_name' => 'Channel Management Permissions'],
+            ['name' => 'Channel Create', 'group_name' => 'Channel Management Permissions'],
+            ['name' => 'Channel Update', 'group_name' => 'Channel Management Permissions'],
+            ['name' => 'Channel Delete', 'group_name' => 'Channel Management Permissions'],
+            ['name' => 'Channel Toggle Status', 'group_name' => 'Channel Management Permissions'],
+            ['name' => 'Channel Change Head', 'group_name' => 'Channel Management Permissions'],
+
             /* Investment Product Management */
             ['name' => 'Investment Product Index', 'group_name' => 'Investment Product Permissions'],
             ['name' => 'Investment Product Create', 'group_name' => 'Investment Product Permissions'],
