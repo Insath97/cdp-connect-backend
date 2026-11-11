@@ -166,6 +166,7 @@ class PermissionsSeeder extends Seeder
             ['name' => 'Report Plan Wise',  'group_name' => 'Report Management Permissions'],
             ['name' => 'Report Plan Wise Hierarchy', 'group_name' => 'Report Management Permissions'],
             ['name' => 'Report Plan Wise Admin', 'group_name' => 'Report Management Permissions'],
+            ['name' => 'Report Channel Wise', 'group_name' => 'Report Management Permissions'],
             ['name' => 'Report Customer Investments Maturity', 'group_name' => 'Report Management Permissions'],
             ['name' => 'Report Welcome Call', 'group_name' => 'Report Management Permissions'],
             ['name' => 'Report Snapshot Index', 'group_name' => 'Report Management Permissions'],

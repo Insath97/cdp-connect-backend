@@ -254,6 +254,24 @@ class User extends Authenticatable implements JWTSubject, MustVerifyEmail
     }
 
     /**
+     * Get all direct and indirect subordinate IDs (descendants) that are hierarchy users only.
+     */
+    public function getAllHierarchyDescendantIds(): array
+    {
+        $descendants = [];
+        $children = User::where('parent_user_id', $this->id)
+            ->where('user_type', 'hierarchy')
+            ->get();
+
+        foreach ($children as $child) {
+            $descendants[] = $child->id;
+            $descendants = array_merge($descendants, $child->getAllHierarchyDescendantIds());
+        }
+
+        return $descendants;
+    }
+
+    /**
      * Check if the user has verified their email
      */
     public function hasVerifiedEmail(): bool

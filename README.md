@@ -234,6 +234,7 @@ All protected endpoints require a valid JWT token via the `Authorization: Bearer
 | `GET` | `/api/v1/reports/investor-maturity` | Investor maturity report |
 | `GET` | `/api/v1/reports/plan-wise-hierarchy` | Plan-wise hierarchy breakdown |
 | `GET` | `/api/v1/reports/plan-wise-admin` | Plan-wise admin breakdown |
+| `GET` | `/api/v1/reports/channel-wise` | Channel-wise hierarchy report |
 
 #### Geographic Entities (CRUD + Toggle)
 - Countries, Provinces, Regions, Zones, Branches

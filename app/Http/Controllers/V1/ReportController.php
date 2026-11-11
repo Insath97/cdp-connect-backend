@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Models\Target;
 use App\Models\Commission;
 use App\Models\Investment;
+use App\Models\Channel;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -50,6 +51,7 @@ class ReportController extends Controller implements HasMiddleware
             new Middleware('permission:Report Plan Wise Hierarchy', only: ['planWiseHierarchyReport']),
             new Middleware('permission:Report Plan Wise Admin', only: ['planWiseAdminReport']),
             new Middleware('permission:Report Customer Investments Maturity', only: ['customerInvestmentsMaturityReport']),
+            new Middleware('permission:Report Channel Wise', only: ['channelWiseReport']),
             new Middleware('permission:Report Welcome Call', only: ['welcomeCallReport']),
         ];
     }
@@ -2249,6 +2251,430 @@ class ReportController extends Controller implements HasMiddleware
                 'error' => $th->getMessage()
             ], 500);
         }
+    }
+
+    /**
+     * Channel-wise Hierarchy Report.
+     * By default, retrieves all active channels with their channel heads and full hierarchies (hierarchy users only).
+     * If channel_id is supplied, restricts to that specific channel.
+     */
+    public function channelWiseReport(Request $request): JsonResponse
+    {
+        try {
+            $currentUser = Auth::guard('api')->user();
+            $channelId = $request->get('channel_id');
+            $periodKeyInput = $request->get('period_key');
+            $fromDate = $request->get('from_date');
+            $toDate = $request->get('to_date');
+            $search = $request->get('search');
+
+            // 1. Determine Date Range & Period Key
+            if ($fromDate && $toDate) {
+                $from = Carbon::parse($fromDate)->startOfDay();
+                $to = Carbon::parse($toDate)->endOfDay();
+                $periodKey = $from->format('Y-m');
+            } elseif ($periodKeyInput) {
+                $periodKey = $periodKeyInput;
+                $from = Carbon::parse($periodKey . '-01')->startOfMonth();
+                $to = Carbon::parse($periodKey . '-01')->endOfMonth();
+            } else {
+                $periodKey = Carbon::now()->format('Y-m');
+                $from = Carbon::now()->startOfMonth();
+                $to = Carbon::now()->endOfMonth();
+            }
+
+            // 2. Fetch Channels based on filter
+            if ($channelId && $channelId !== 'all') {
+                $channels = Channel::with(['channelHead.level', 'channelHead.branch'])
+                    ->where('id', $channelId)
+                    ->get();
+
+                if ($channels->isEmpty()) {
+                    return response()->json([
+                        'status' => 'error',
+                        'message' => 'Selected channel not found.',
+                    ], 404);
+                }
+            } else {
+                // Default: All active channels
+                $channels = Channel::active()
+                    ->with(['channelHead.level', 'channelHead.branch'])
+                    ->orderBy('name', 'asc')
+                    ->get();
+            }
+
+            // 3. Process each channel
+            $channelsData = [];
+            $overallTotalTarget = 0.0;
+            $overallTotalAchieved = 0.0;
+            $overallTotalCommission = 0.0;
+            $overallTotalInvestments = 0;
+            $allProcessedHierarchyUserIds = [];
+
+            foreach ($channels as $channel) {
+                $head = $channel->channelHead;
+
+                // Case 1: Channel has no assigned head
+                if (!$head) {
+                    $channelsData[] = [
+                        'channel_id' => $channel->id,
+                        'channel_name' => $channel->name,
+                        'channel_code' => $channel->code,
+                        'description' => $channel->description,
+                        'is_active' => (bool)$channel->is_active,
+                        'channel_head' => null,
+                        'channel_summary' => [
+                            'total_members' => 0,
+                            'total_subordinates' => 0,
+                            'total_target' => 0.0,
+                            'total_achieved' => 0.0,
+                            'achievement_percentage' => 0.0,
+                            'total_commission' => 0.0,
+                            'total_investments_count' => 0,
+                        ],
+                        'status_message' => 'No Channel Head assigned.',
+                        'hierarchy_tree' => [],
+                        'hierarchy_list' => [],
+                    ];
+                    continue;
+                }
+
+                // Case 2: Channel head exists but is NOT a hierarchy user (strictly hierarchy users required)
+                if ($head->user_type !== 'hierarchy') {
+                    $channelsData[] = [
+                        'channel_id' => $channel->id,
+                        'channel_name' => $channel->name,
+                        'channel_code' => $channel->code,
+                        'description' => $channel->description,
+                        'is_active' => (bool)$channel->is_active,
+                        'channel_head' => [
+                            'id' => $head->id,
+                            'name' => $head->name,
+                            'username' => $head->username,
+                            'employee_code' => $head->employee_code,
+                            'user_type' => $head->user_type,
+                            'level' => $head->level->level_name ?? 'N/A',
+                            'branch' => $head->branch->name ?? 'N/A',
+                        ],
+                        'channel_summary' => [
+                            'total_members' => 0,
+                            'total_subordinates' => 0,
+                            'total_target' => 0.0,
+                            'total_achieved' => 0.0,
+                            'achievement_percentage' => 0.0,
+                            'total_commission' => 0.0,
+                            'total_investments_count' => 0,
+                        ],
+                        'status_message' => 'Assigned Channel Head is not a hierarchy user.',
+                        'hierarchy_tree' => [],
+                        'hierarchy_list' => [],
+                    ];
+                    continue;
+                }
+
+                // Case 3: Valid Hierarchy Channel Head
+                // Retrieve all direct and indirect descendants who are hierarchy users
+                $descendantIds = $head->getAllHierarchyDescendantIds();
+                $channelHierarchyUserIds = array_merge([$head->id], $descendantIds);
+                $allProcessedHierarchyUserIds = array_merge($allProcessedHierarchyUserIds, $channelHierarchyUserIds);
+
+                // Fetch all approved/expired investments for this channel's hierarchy within period
+                $channelInvestments = Investment::with(['customer', 'investmentProduct'])
+                    ->whereIn('unit_head_id', $channelHierarchyUserIds)
+                    ->whereBetween('reservation_date', [$from, $to])
+                    ->whereIn('status', ['approved', 'expired'])
+                    ->get();
+
+                // Channel Head Personal Metrics
+                $headInvestments = $channelInvestments->where('unit_head_id', $head->id);
+                $headAchieved = (float)$headInvestments->sum('investment_amount');
+
+                $headTarget = Target::where('user_id', $head->id)
+                    ->where('period_key', $periodKey)
+                    ->first();
+                $headTargetAmount = $headTarget ? (float)$headTarget->target_amount : 0.0;
+                $headAchievePct = $headTargetAmount > 0
+                    ? round(($headAchieved / $headTargetAmount) * 100, 2)
+                    : ($headAchieved > 0 ? 100.0 : 0.0);
+
+                $headCommission = (float)Commission::join('investments', 'commissions.investment_id', '=', 'investments.id')
+                    ->where('commissions.user_id', $head->id)
+                    ->whereBetween('investments.reservation_date', [$from, $to])
+                    ->sum('commissions.commission_amount');
+
+                $headBusinessDetails = $headInvestments->map(function ($inv) {
+                    return [
+                        'customer_name' => $inv->customer->full_name ?? 'N/A',
+                        'policy_number' => $inv->policy_number ?? ($inv->application_number ?? 'N/A'),
+                        'investment_amount' => (float)$inv->investment_amount,
+                        'plan' => $inv->investmentProduct->name ?? 'N/A',
+                        'date' => $inv->reservation_date ? $inv->reservation_date->format('Y-m-d') : 'N/A',
+                        'status' => $inv->status,
+                    ];
+                })->values()->toArray();
+
+                // Channel-level summaries
+                $channelTotalAchieved = (float)$channelInvestments->sum('investment_amount');
+                $channelInvestmentsCount = $channelInvestments->count();
+
+                $channelTargetsSum = (float)Target::whereIn('user_id', $channelHierarchyUserIds)
+                    ->where('period_key', $periodKey)
+                    ->sum('target_amount');
+
+                $channelCommissionsSum = (float)Commission::join('investments', 'commissions.investment_id', '=', 'investments.id')
+                    ->whereIn('commissions.user_id', $channelHierarchyUserIds)
+                    ->whereBetween('investments.reservation_date', [$from, $to])
+                    ->sum('commissions.commission_amount');
+
+                $channelAchievePct = $channelTargetsSum > 0
+                    ? round(($channelTotalAchieved / $channelTargetsSum) * 100, 2)
+                    : ($channelTotalAchieved > 0 ? 100.0 : 0.0);
+
+                // Build Subordinates Flat List (strictly user_type = hierarchy)
+                $subordinatesList = [];
+                if (!empty($descendantIds)) {
+                    $commissionsSub = Commission::select('user_id', DB::raw('SUM(commission_amount) as total_commission'))
+                        ->join('investments', 'commissions.investment_id', '=', 'investments.id')
+                        ->whereBetween('investments.reservation_date', [$from, $to])
+                        ->whereIn('commissions.user_id', $descendantIds)
+                        ->groupBy('commissions.user_id');
+
+                    $subordinatesQuery = User::with(['level', 'branch'])
+                        ->select('users.id', 'users.name', 'users.username', 'users.employee_code', 'users.id_number', 'users.level_id', 'users.branch_id', 'users.parent_user_id', 'users.is_active', 'users.user_type')
+                        ->whereIn('users.id', $descendantIds)
+                        ->where('users.user_type', '=', 'hierarchy')
+                        ->leftJoinSub(
+                            Target::where('period_key', '=', $periodKey),
+                            't',
+                            'users.id',
+                            '=',
+                            't.user_id'
+                        )
+                        ->leftJoinSub(
+                            $commissionsSub,
+                            'c',
+                            'users.id',
+                            '=',
+                            'c.user_id'
+                        )
+                        ->addSelect([
+                            't.target_amount',
+                            't.achieved_amount',
+                            't.achievement_percentage',
+                            DB::raw('COALESCE(c.total_commission, 0) as total_commission')
+                        ]);
+
+                    if ($search) {
+                        $cleanSearch = str_replace(' ', '', $search);
+                        $subordinatesQuery->where(function ($q) use ($search, $cleanSearch) {
+                            $q->where('users.name', 'like', "%{$search}%")
+                                ->orWhere('users.username', 'like', "%{$search}%")
+                                ->orWhere('users.employee_code', 'like', "%{$search}%")
+                                ->orWhere('users.id_number', 'like', "%{$search}%")
+                                ->orWhereRaw("REPLACE(users.id_number, ' ', '') like ?", ["%{$cleanSearch}%"]);
+                        });
+                    }
+
+                    $subordinatesList = $subordinatesQuery->get()->map(function ($u) use ($channelInvestments) {
+                        $userInvestments = $channelInvestments->where('unit_head_id', $u->id);
+                        $userAchieved = (float)$userInvestments->sum('investment_amount');
+                        $target = (float)($u->target_amount ?? 0);
+                        $pct = $target > 0 ? round(($userAchieved / $target) * 100, 2) : ($userAchieved > 0 ? 100.0 : 0.0);
+
+                        return [
+                            'id' => $u->id,
+                            'name' => $u->name,
+                            'username' => $u->username,
+                            'employee_code' => $u->employee_code,
+                            'id_number' => $u->id_number,
+                            'user_type' => $u->user_type,
+                            'parent_user_id' => $u->parent_user_id,
+                            'level' => $u->level->level_name ?? 'N/A',
+                            'branch' => $u->branch->name ?? 'N/A',
+                            'target_amount' => $target,
+                            'achieved_amount' => $userAchieved,
+                            'achievement_percentage' => min($pct, 999999.99),
+                            'remaining_amount' => max(0.0, $target - $userAchieved),
+                            'total_commission' => (float)($u->total_commission ?? 0),
+                            'is_active' => (bool)$u->is_active,
+                            'personal_investments_count' => $userInvestments->count(),
+                        ];
+                    })->values()->toArray();
+                }
+
+                // Build Recursive Hierarchy Tree (strictly user_type = hierarchy)
+                $tree = [$this->buildChannelHierarchyNode($head, $from, $to, $periodKey, $channelInvestments)];
+
+                // Add to overall metrics
+                $overallTotalTarget += $channelTargetsSum;
+                $overallTotalAchieved += $channelTotalAchieved;
+                $overallTotalCommission += $channelCommissionsSum;
+                $overallTotalInvestments += $channelInvestmentsCount;
+
+                $channelsData[] = [
+                    'channel_id' => $channel->id,
+                    'channel_name' => $channel->name,
+                    'channel_code' => $channel->code,
+                    'description' => $channel->description,
+                    'is_active' => (bool)$channel->is_active,
+                    'channel_head' => [
+                        'id' => $head->id,
+                        'name' => $head->name,
+                        'username' => $head->username,
+                        'employee_code' => $head->employee_code,
+                        'user_type' => $head->user_type,
+                        'level' => $head->level->level_name ?? 'N/A',
+                        'branch' => $head->branch->name ?? 'N/A',
+                        'is_active' => (bool)$head->is_active,
+                        'metrics' => [
+                            'target_amount' => $headTargetAmount,
+                            'achieved_amount' => $headAchieved,
+                            'achievement_percentage' => min($headAchievePct, 999999.99),
+                            'remaining_amount' => max(0.0, $headTargetAmount - $headAchieved),
+                            'personal_commission' => $headCommission,
+                            'personal_investments_count' => $headInvestments->count(),
+                        ],
+                        'business_details' => $headBusinessDetails,
+                    ],
+                    'channel_summary' => [
+                        'total_members' => count($channelHierarchyUserIds),
+                        'total_subordinates' => count($descendantIds),
+                        'total_target' => $channelTargetsSum,
+                        'total_achieved' => $channelTotalAchieved,
+                        'achievement_percentage' => min($channelAchievePct, 999999.99),
+                        'total_commission' => $channelCommissionsSum,
+                        'total_investments_count' => $channelInvestmentsCount,
+                    ],
+                    'hierarchy_tree' => $tree,
+                    'hierarchy_list' => $subordinatesList,
+                ];
+            }
+
+            $uniqueOverallMembers = count(array_unique($allProcessedHierarchyUserIds));
+            $overallAchievePct = $overallTotalTarget > 0
+                ? round(($overallTotalAchieved / $overallTotalTarget) * 100, 2)
+                : ($overallTotalAchieved > 0 ? 100.0 : 0.0);
+
+            $overallSummary = [
+                'total_channels' => count($channelsData),
+                'total_hierarchy_members' => $uniqueOverallMembers,
+                'total_target' => $overallTotalTarget,
+                'total_achieved' => $overallTotalAchieved,
+                'achievement_percentage' => min($overallAchievePct, 999999.99),
+                'total_commission' => $overallTotalCommission,
+                'total_investments_count' => $overallTotalInvestments,
+            ];
+
+            $this->logActivity('Index', 'Report', 'Channel-wise hierarchy report accessed', [
+                'user_id' => $currentUser->id,
+                'channel_id' => $channelId,
+                'period_key' => $periodKey,
+                'channels_count' => count($channelsData),
+            ]);
+
+            return response()->json([
+                'status' => 'success',
+                'message' => 'Channel-wise hierarchy report retrieved successfully',
+                'data' => [
+                    'overall_summary' => $overallSummary,
+                    'channels' => $channelsData,
+                ],
+                'meta' => [
+                    'period_key' => $periodKey,
+                    'from_date' => $from->toDateString(),
+                    'to_date' => $to->toDateString(),
+                    'applied_channel_id' => ($channelId && $channelId !== 'all') ? (int)$channelId : null,
+                ]
+            ], 200);
+
+        } catch (\Throwable $th) {
+            $this->logActivity('Error', 'Report', 'Channel-wise hierarchy report failed', [
+                'error' => $th->getMessage(),
+                'trace' => $th->getTraceAsString(),
+                'user_id' => Auth::id()
+            ]);
+
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Failed to retrieve channel-wise hierarchy report',
+                'error' => $th->getMessage()
+            ], 500);
+        }
+    }
+
+    /**
+     * Recursive helper to build a hierarchy tree node strictly for user_type = 'hierarchy'.
+     */
+    private function buildChannelHierarchyNode($user, $from, $to, $periodKey, $allInvestments)
+    {
+        // 1. Calculate Subtree metrics (includes user and all hierarchy descendants)
+        $descendantIds = $user->getAllHierarchyDescendantIds();
+        $subtreeIds = array_merge([$user->id], $descendantIds);
+
+        $subtreeInvestments = $allInvestments->whereIn('unit_head_id', $subtreeIds);
+        $subtreeBusinessTotal = (float)$subtreeInvestments->sum('investment_amount');
+        $subtreeBusinessCount = $subtreeInvestments->count();
+
+        // 2. Personal Business Details (ONLY for this user as Unit Head)
+        $personalInvestments = $allInvestments->where('unit_head_id', $user->id);
+
+        // 3. Target and Achievement
+        $target = Target::where('user_id', $user->id)
+            ->where('period_key', $periodKey)
+            ->first();
+        $targetAmount = $target ? (float)$target->target_amount : 0.0;
+        $personalAchieved = (float)$personalInvestments->sum('investment_amount');
+        $achievementPercentage = $targetAmount > 0
+            ? ($subtreeBusinessTotal / $targetAmount) * 100
+            : ($subtreeBusinessTotal > 0 ? 100.0 : 0.0);
+
+        // 4. Personal Commission
+        $personalCommission = (float)Commission::join('investments', 'commissions.investment_id', '=', 'investments.id')
+            ->where('commissions.user_id', $user->id)
+            ->whereBetween('investments.reservation_date', [$from, $to])
+            ->sum('commissions.commission_amount');
+
+        // 5. Recursive Children - Strictly user_type = 'hierarchy'
+        $children = User::with(['level', 'branch'])
+            ->where('parent_user_id', $user->id)
+            ->where('user_type', 'hierarchy')
+            ->get();
+
+        $childrenNodes = [];
+        foreach ($children as $child) {
+            $childrenNodes[] = $this->buildChannelHierarchyNode($child, $from, $to, $periodKey, $allInvestments);
+        }
+
+        return [
+            'id' => $user->id,
+            'name' => $user->name,
+            'username' => $user->username,
+            'employee_code' => $user->employee_code,
+            'user_type' => $user->user_type,
+            'level' => $user->level->level_name ?? 'N/A',
+            'branch' => $user->branch->name ?? 'N/A',
+            'is_active' => (bool)$user->is_active,
+            'metrics' => [
+                'target_amount' => $targetAmount,
+                'achieved_personal_business' => $personalAchieved,
+                'achieved_branch_business' => $subtreeBusinessTotal,
+                'achievement_percentage' => (float)min($achievementPercentage, 999999.99),
+                'branch_business_count' => $subtreeBusinessCount,
+                'personal_business_count' => $personalInvestments->count(),
+                'personal_commission' => $personalCommission,
+            ],
+            'business_details' => $personalInvestments->map(function ($inv) {
+                return [
+                    'customer' => $inv->customer->full_name ?? 'N/A',
+                    'policy' => $inv->policy_number ?? ($inv->application_number ?? 'N/A'),
+                    'amount' => (float)$inv->investment_amount,
+                    'plan' => $inv->investmentProduct->name ?? 'N/A',
+                    'date' => $inv->reservation_date ? $inv->reservation_date->format('Y-m-d') : 'N/A',
+                    'status' => $inv->status,
+                ];
+            })->values()->toArray(),
+            'subordinates' => $childrenNodes,
+        ];
     }
 
     /**
