@@ -105,7 +105,16 @@ class UpdateInvestmentRequest extends FormRequest
             'initial_payment_date' => 'nullable|date',
             'monthly_payment_amount' => 'nullable|numeric|min:0',
             'monthly_payment_date' => 'nullable|date',
-            'unit_head_id' => 'sometimes|exists:users,id',
+            'unit_head_id' => [
+                'sometimes',
+                'exists:users,id',
+                function ($attribute, $value, $fail) {
+                    $agent = \App\Models\User::find($value);
+                    if ($agent && !$agent->is_active) {
+                        $fail('The selected agent is inactive. Please select an active agent.');
+                    }
+                },
+            ],
             'notes' => 'nullable|string',
             'status' => 'sometimes|in:pending,approved,rejected,cancelled,terminated,expired',
             'signature_document' => 'nullable|file|mimes:jpg,jpeg,png,pdf|max:10240',
