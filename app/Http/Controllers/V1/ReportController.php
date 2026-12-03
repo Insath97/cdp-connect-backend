@@ -1850,8 +1850,9 @@ class ReportController extends Controller implements HasMiddleware
                 $query->where('branch_id', '=', $branchId);
             }
 
-            $status = $request->get('status', 'approved');
-            $query->where('status', '=', $status);
+            if ($request->filled('status') && $request->status !== 'all') {
+                $query->where('status', '=', $request->status);
+            }
 
             if ($request->has('period_key')) {
                 $query->where('target_period_key', '=', $request->period_key);
@@ -2001,9 +2002,12 @@ class ReportController extends Controller implements HasMiddleware
                     DB::raw('SUM(investments.investment_amount) as total_invested_amount'),
                     DB::raw('SUM(investment_payouts.amount) as total_monthly_maturity_amount')
                 )
-                ->whereIn('investments.status', ['approved', 'expired'])
                 ->whereNull('investments.deleted_at')
                 ->whereBetween('investment_payouts.scheduled_date', [$from, $to]);
+
+            if ($request->filled('status') && $request->status !== 'all') {
+                $payoutsQuery->where('investments.status', '=', $request->status);
+            }
 
             // Apply visibility constraints
             if ($user->hasRole('Branch Coordinator')) {
