@@ -45,8 +45,20 @@ class CreateUserRequest extends FormRequest
                 }
             ],
 
-            // Employee Code (Required for hierarchy users)
-            'employee_code' => 'required_if:user_type,hierarchy,admin|nullable|string|max:255|unique:users,employee_code',
+            // Employee Code & Join Date (Required for hierarchy users)
+            'employee_code' => [
+                'required_if:user_type,hierarchy,admin',
+                'nullable',
+                'string',
+                'max:255',
+                'unique:users,employee_code',
+                function ($attribute, $value, $fail) {
+                    if ($value && \App\Models\EmployeeHistory::where('employee_code', $value)->exists()) {
+                        $fail('This employee code has already been used in employee history and cannot be reused.');
+                    }
+                },
+            ],
+            'join_date' => 'required_if:user_type,hierarchy|nullable|date',
 
             'is_head_office_user' => 'sometimes|boolean',
 

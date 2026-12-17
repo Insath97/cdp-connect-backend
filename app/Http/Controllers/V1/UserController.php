@@ -6,11 +6,14 @@ use App\Traits\ActivityLogTrait;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\CreateUserRequest;
+use App\Http\Requests\ToggleUserStatusRequest;
 use App\Http\Requests\UpdateUserRequest;
 use App\Mail\UserCreateMail;
+use App\Models\EmployeeHistory;
 use App\Models\User;
 use App\Traits\FileUploadTrait;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
@@ -34,6 +37,7 @@ class UserController extends Controller implements HasMiddleware
             new Middleware('permission:User Update', only: ['update']),
             new Middleware('permission:User Delete', only: ['destroy']),
             new Middleware('permission:User Toggle Status', only: ['toggleStatus']),
+            new Middleware('permission:Employee History Index', only: ['employeeHistory', 'allEmployeeHistories']),
         ];
     }
 
@@ -187,6 +191,20 @@ class UserController extends Controller implements HasMiddleware
             }
 
             $user = User::create($data);
+
+            // Record initial employment history for hierarchy employees
+            if ($user->user_type === 'hierarchy' && $user->employee_code) {
+                EmployeeHistory::create([
+                    'user_id' => $user->id,
+                    'employee_code' => $user->employee_code,
+                    'action_type' => 'joined',
+                    'deactivation_type' => null,
+                    'join_date' => $user->join_date ?? now()->toDateString(),
+                    'end_date' => null,
+                    'reason' => 'Initial joining',
+                    'action_by' => Auth::id(),
+                ]);
+            }
 
             // Assign Role
             if (isset($data['role'])) {
@@ -526,12 +544,14 @@ class UserController extends Controller implements HasMiddleware
         }
     }
 
-    public function toggleStatus(string $id)
+    public function toggleStatus(ToggleUserStatusRequest $request, string $id)
     {
+        DB::beginTransaction();
         try {
             $user = User::find($id);
 
             if (!$user) {
+                DB::rollBack();
                 return response()->json([
                     'status' => 'error',
                     'message' => 'User not found'
@@ -540,6 +560,7 @@ class UserController extends Controller implements HasMiddleware
 
             // Prevent self-deactivation
             if ($user->id === Auth::id()) {
+                DB::rollBack();
                 return response()->json([
                     'status' => 'error',
                     'message' => 'You cannot deactivate your own account'
@@ -547,15 +568,92 @@ class UserController extends Controller implements HasMiddleware
             }
 
             $newStatus = !$user->is_active;
-            $user->is_active = $newStatus;
-            $user->can_login = $newStatus;
-            $user->save();
+            $historyRecord = null;
+
+            if ($user->user_type === 'hierarchy') {
+                if (!$newStatus) {
+                    // Deactivating an active hierarchy employee (temporary or permanent)
+                    $deactivationType = $request->input('deactivation_type');
+                    $endDate = $deactivationType === 'permanent' ? $request->input('end_date') : null;
+                    $reason = $request->input('reason');
+
+                    $user->is_active = false;
+                    $user->can_login = false;
+                    $user->deactivation_type = $deactivationType;
+                    $user->end_date = $endDate;
+                    $user->save();
+
+                    $historyRecord = EmployeeHistory::create([
+                        'user_id' => $user->id,
+                        'employee_code' => $user->employee_code,
+                        'action_type' => $deactivationType === 'permanent' ? 'permanent_inactive' : 'temporary_inactive',
+                        'deactivation_type' => $deactivationType,
+                        'join_date' => $user->join_date,
+                        'end_date' => $endDate,
+                        'reason' => $reason,
+                        'action_by' => Auth::id(),
+                    ]);
+                } elseif ($user->deactivation_type === 'permanent') {
+                    // Rejoining a permanently deactivated hierarchy employee with new employee_code & join_date
+                    $newEmployeeCode = $request->input('employee_code');
+                    $newJoinDate = $request->input('join_date');
+                    $reason = $request->input('reason');
+
+                    $user->employee_code = $newEmployeeCode;
+                    $user->join_date = $newJoinDate;
+                    $user->end_date = null;
+                    $user->deactivation_type = null;
+                    $user->is_active = true;
+                    $user->can_login = true;
+                    $user->save();
+
+                    $historyRecord = EmployeeHistory::create([
+                        'user_id' => $user->id,
+                        'employee_code' => $newEmployeeCode,
+                        'action_type' => 'rejoined',
+                        'deactivation_type' => null,
+                        'join_date' => $newJoinDate,
+                        'end_date' => null,
+                        'reason' => $reason,
+                        'action_by' => Auth::id(),
+                    ]);
+                } else {
+                    // Reactivating a temporarily deactivated hierarchy employee
+                    $reason = $request->input('reason');
+
+                    $user->deactivation_type = null;
+                    $user->end_date = null;
+                    $user->is_active = true;
+                    $user->can_login = true;
+                    $user->save();
+
+                    $historyRecord = EmployeeHistory::create([
+                        'user_id' => $user->id,
+                        'employee_code' => $user->employee_code,
+                        'action_type' => 'reactivated',
+                        'deactivation_type' => null,
+                        'join_date' => $user->join_date,
+                        'end_date' => null,
+                        'reason' => $reason,
+                        'action_by' => Auth::id(),
+                    ]);
+                }
+            } else {
+                // Non-hierarchy users (admin / customer)
+                $user->is_active = $newStatus;
+                $user->can_login = $newStatus;
+                $user->save();
+            }
+
+            DB::commit();
 
             $this->logActivity('Toggle Status', 'User', 'User status and login toggled', [
                 'admin_id' => Auth::id(),
                 'target_user_id' => $user->id,
                 'is_active' => $user->is_active,
-                'can_login' => $user->can_login
+                'can_login' => $user->can_login,
+                'deactivation_type' => $user->deactivation_type,
+                'action_type' => $historyRecord?->action_type,
             ]);
 
             return response()->json([
@@ -563,14 +661,136 @@ class UserController extends Controller implements HasMiddleware
                 'message' => 'User status updated successfully',
                 'data' => [
                     'id' => $user->id,
+                    'employee_code' => $user->employee_code,
+                    'join_date' => $user->join_date?->format('Y-m-d'),
+                    'end_date' => $user->end_date?->format('Y-m-d'),
+                    'deactivation_type' => $user->deactivation_type,
                     'is_active' => $user->is_active,
-                    'can_login' => $user->can_login
+                    'can_login' => $user->can_login,
+                    'latest_history' => $historyRecord,
+                ]
+            ], 200);
+        } catch (\Throwable $th) {
+            DB::rollBack();
+
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Failed to toggle user status',
+                'error' => $th->getMessage()
+            ], 500);
+        }
+    }
+
+    /**
+     * Get the employment history timeline for a specific user.
+     */
+    public function employeeHistory(string $id)
+    {
+        try {
+            $user = User::with(['level:id,level_name,code', 'branch:id,name,code'])->find($id);
+
+            if (!$user) {
+                return response()->json([
+                    'status' => 'error',
+                    'message' => 'User not found'
+                ], 404);
+            }
+
+            $histories = EmployeeHistory::with(['actionByUser:id,name,username,employee_code'])
+                ->where('user_id', $user->id)
+                ->orderBy('id', 'desc')
+                ->get();
+
+            return response()->json([
+                'status' => 'success',
+                'message' => 'Employee history retrieved successfully',
+                'data' => [
+                    'user' => [
+                        'id' => $user->id,
+                        'name' => $user->name,
+                        'username' => $user->username,
+                        'email' => $user->email,
+                        'employee_code' => $user->employee_code,
+                        'user_type' => $user->user_type,
+                        'is_active' => $user->is_active,
+                        'join_date' => $user->join_date?->format('Y-m-d'),
+                        'end_date' => $user->end_date?->format('Y-m-d'),
+                        'deactivation_type' => $user->deactivation_type,
+                        'level' => $user->level,
+                        'branch' => $user->branch,
+                    ],
+                    'histories' => $histories,
                 ]
             ], 200);
         } catch (\Throwable $th) {
             return response()->json([
                 'status' => 'error',
-                'message' => 'Failed to toggle user status',
+                'message' => 'Failed to retrieve employee history',
+                'error' => $th->getMessage()
+            ], 500);
+        }
+    }
+
+    /**
+     * List all employee history records with optional filters.
+     */
+    public function allEmployeeHistories(Request $request)
+    {
+        try {
+            $perPage = $request->get('per_page', 15);
+            $query = EmployeeHistory::with([
+                'user:id,name,username,email,employee_code,user_type,is_active,deactivation_type',
+                'actionByUser:id,name,username,employee_code',
+            ]);
+
+            if ($request->filled('user_id')) {
+                $query->where('user_id', $request->user_id);
+            }
+
+            if ($request->filled('employee_code')) {
+                $query->where('employee_code', 'like', "%{$request->employee_code}%");
+            }
+
+            if ($request->filled('action_type')) {
+                $query->where('action_type', $request->action_type);
+            }
+
+            if ($request->filled('deactivation_type')) {
+                $query->where('deactivation_type', $request->deactivation_type);
+            }
+
+            if ($request->filled('from_date')) {
+                $query->whereDate('created_at', '>=', $request->from_date);
+            }
+
+            if ($request->filled('to_date')) {
+                $query->whereDate('created_at', '<=', $request->to_date);
+            }
+
+            if ($request->filled('search')) {
+                $search = $request->search;
+                $query->where(function ($q) use ($search) {
+                    $q->where('employee_code', 'like', "%{$search}%")
+                        ->orWhere('reason', 'like', "%{$search}%")
+                        ->orWhereHas('user', function ($uq) use ($search) {
+                            $uq->where('name', 'like', "%{$search}%")
+                                ->orWhere('username', 'like', "%{$search}%")
+                                ->orWhere('email', 'like', "%{$search}%");
+                        });
+                });
+            }
+
+            $histories = $query->orderBy('id', 'desc')->paginate($perPage);
+
+            return response()->json([
+                'status' => 'success',
+                'message' => 'Employee histories retrieved successfully',
+                'data' => $histories,
+            ], 200);
+        } catch (\Throwable $th) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Failed to retrieve employee histories',
                 'error' => $th->getMessage()
             ], 500);
         }

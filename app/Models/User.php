@@ -25,6 +25,9 @@ class User extends Authenticatable implements JWTSubject, MustVerifyEmail
         'username',
         'email',
         'employee_code',
+        'join_date',
+        'end_date',
+        'deactivation_type',
         'password',
         'user_type',
         'level_id',
@@ -68,6 +71,8 @@ class User extends Authenticatable implements JWTSubject, MustVerifyEmail
             'email_verification_token_expires_at' => 'datetime',
             'password' => 'hashed',
             'last_login_at' => 'datetime',
+            'join_date' => 'date',
+            'end_date' => 'date',
             'is_active' => 'boolean',
             'can_login' => 'boolean',
             'is_head_office_user' => 'boolean',
@@ -149,6 +154,11 @@ class User extends Authenticatable implements JWTSubject, MustVerifyEmail
     public function headedChannel()
     {
         return $this->hasOne(Channel::class, 'channel_head_id');
+    }
+
+    public function employeeHistories()
+    {
+        return $this->hasMany(EmployeeHistory::class, 'user_id')->orderBy('id', 'desc');
     }
 
     /* Helper Methods */
