@@ -27,8 +27,7 @@ class InvestmentPayoutController extends Controller implements HasMiddleware
     {
         return [
             new Middleware('permission:Investment Payout Index', only: ['index']),
-            new Middleware('permission:Investment Payout Update', only: ['updateStatus']),
-            new Middleware('permission:Investment Payout Update', only: ['generateLegacyPayouts']),
+            new Middleware('permission:Investment Payout Update', only: ['updateStatus', 'generateLegacyPayouts', 'sendBulkSms']),
         ];
     }
 
@@ -320,6 +319,185 @@ class InvestmentPayoutController extends Controller implements HasMiddleware
 
         if (!empty($payouts)) {
             InvestmentPayout::insert($payouts);
+        }
+    }
+
+    /**
+     * Fetch monthly payouts within a date range and send bulk personalized SMS to customers.
+     */
+    public function sendBulkSms(Request $request, SmsService $smsService)
+    {
+        try {
+            $request->validate([
+                'start_date' => 'required|date',
+                'end_date' => 'required|date|after_or_equal:start_date',
+                'status' => 'nullable|string|in:unpaid,paid,all',
+                'branch_id' => 'nullable|exists:branches,id',
+                'credit_date' => 'nullable|string|max:100',
+                'message' => 'nullable|string|max:1000',
+                'dry_run' => 'nullable|boolean',
+            ]);
+
+            $user = Auth::guard('api')->user();
+            $startDate = Carbon::parse($request->start_date)->toDateString();
+            $endDate = Carbon::parse($request->end_date)->toDateString();
+            $status = $request->get('status', 'unpaid');
+            $creditDate = $request->get('credit_date', 'Wednesday (2026.12.30)');
+            $customTemplate = $request->get('message');
+            $dryRun = $request->boolean('dry_run', false);
+
+            $query = InvestmentPayout::with([
+                'investment:id,policy_number,customer_id,branch_id,status',
+                'investment.customer:id,full_name,customer_code,phone_primary,phone_secondary',
+            ])
+                ->whereBetween('scheduled_date', [$startDate, $endDate])
+                ->whereHas('investment', function ($iq) use ($request, $user) {
+                    $iq->where('status', 'approved');
+
+                    if ($user->hasRole('Branch Coordinator')) {
+                        $assignedBranchIds = $user->assignedBranches()->pluck('branches.id')->toArray();
+                        $iq->whereIn('branch_id', $assignedBranchIds);
+                    }
+
+                    if ($request->filled('branch_id')) {
+                        $iq->where('branch_id', $request->branch_id);
+                    }
+                });
+
+            if ($status !== 'all') {
+                $query->where('status', $status);
+            }
+
+            $payouts = $query->orderBy('scheduled_date', 'asc')->get();
+
+            $sentCount = 0;
+            $skippedNoPhone = 0;
+            $failedCount = 0;
+            $details = [];
+
+            foreach ($payouts as $payout) {
+                $investment = $payout->investment;
+                $customer = $investment?->customer;
+
+                if (!$customer) {
+                    $skippedNoPhone++;
+                    continue;
+                }
+
+                $recipientPhone = $customer->phone_primary ?: $customer->phone_secondary;
+                $policyNumber = $investment->policy_number ?? 'N/A';
+                $customerName = $customer->full_name ?? 'Valued Customer';
+                $amountFormatted = number_format((float)$payout->amount, 2);
+
+                if ($customTemplate) {
+                    $smsMessage = str_replace(
+                        ['{customer_name}', '{policy_number}', '{credit_date}', '{amount}'],
+                        [$customerName, $policyNumber, $creditDate, $amountFormatted],
+                        $customTemplate
+                    );
+                } else {
+                    $smsMessage = "Dear {$customerName},\n\n" .
+                        "Policy No: {$policyNumber}\n\n" .
+                        "Due to the long weekend, your monthly payout will be credited on {$creditDate}. We apologize for any inconvenience caused.\n\n" .
+                        "Note: If you have already received your monthly payout, please ignore this message.\n\n" .
+                        "Thank you for choosing CDP Empire (Pvt) Ltd.\n" .
+                        "Hotline: +94 114 007 007";
+                }
+
+                if (!$recipientPhone) {
+                    $skippedNoPhone++;
+                    $details[] = [
+                        'payout_id' => $payout->id,
+                        'scheduled_date' => $payout->scheduled_date?->format('Y-m-d'),
+                        'customer_name' => $customerName,
+                        'policy_number' => $policyNumber,
+                        'phone' => null,
+                        'sms_status' => 'skipped_no_phone',
+                    ];
+                    continue;
+                }
+
+                if ($dryRun) {
+                    $details[] = [
+                        'payout_id' => $payout->id,
+                        'scheduled_date' => $payout->scheduled_date?->format('Y-m-d'),
+                        'customer_name' => $customerName,
+                        'policy_number' => $policyNumber,
+                        'phone' => $recipientPhone,
+                        'sms_status' => 'preview',
+                        'message' => $smsMessage,
+                    ];
+                    continue;
+                }
+
+                $sent = $smsService->sendSms($recipientPhone, $smsMessage);
+                if ($sent) {
+                    $sentCount++;
+                    $smsStatus = 'sent';
+                } else {
+                    $failedCount++;
+                    $smsStatus = 'failed';
+                }
+
+                $details[] = [
+                    'payout_id' => $payout->id,
+                    'scheduled_date' => $payout->scheduled_date?->format('Y-m-d'),
+                    'customer_name' => $customerName,
+                    'policy_number' => $policyNumber,
+                    'phone' => $recipientPhone,
+                    'sms_status' => $smsStatus,
+                ];
+            }
+
+            if (!$dryRun) {
+                $this->logActivity('Info', 'InvestmentPayout', 'Bulk payout SMS sent', [
+                    'user_id' => $user->id,
+                    'start_date' => $startDate,
+                    'end_date' => $endDate,
+                    'status_filter' => $status,
+                    'total_matched' => $payouts->count(),
+                    'sent_count' => $sentCount,
+                    'skipped_no_phone' => $skippedNoPhone,
+                    'failed_count' => $failedCount,
+                ]);
+            }
+
+            return response()->json([
+                'status' => 'success',
+                'message' => $dryRun
+                    ? 'Bulk payout SMS preview generated successfully.'
+                    : 'Bulk payout SMS process completed.',
+                'data' => [
+                    'date_range' => [
+                        'start_date' => $startDate,
+                        'end_date' => $endDate,
+                    ],
+                    'status_filter' => $status,
+                    'dry_run' => $dryRun,
+                    'total_matched' => $payouts->count(),
+                    'sent_count' => $sentCount,
+                    'skipped_no_phone' => $skippedNoPhone,
+                    'failed_count' => $failedCount,
+                    'details' => $details,
+                ],
+            ], 200);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Validation failed',
+                'errors' => $e->errors(),
+            ], 422);
+        } catch (\Throwable $th) {
+            $this->logActivity('Error', 'InvestmentPayout', 'Bulk payout SMS failed', [
+                'error' => $th->getMessage(),
+                'user_id' => Auth::id(),
+            ]);
+
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Failed to send bulk payout SMS',
+                'error' => $th->getMessage(),
+            ], 500);
         }
     }
 }

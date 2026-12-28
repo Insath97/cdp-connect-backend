@@ -97,6 +97,8 @@ Route::middleware(['auth:api'])->prefix('v1')->group(function () {
     Route::get('users/list', [UserController::class, 'getAvailableUsers']);
     Route::apiResource('users', UserController::class);
     Route::patch('users/{id}/toggle-status', [UserController::class, 'toggleStatus']);
+    Route::get('users/{id}/employee-history', [UserController::class, 'employeeHistory']);
+    Route::get('employee-histories', [UserController::class, 'allEmployeeHistories']);
 
     Route::get('investment-products/list', [InvestmentProductController::class, 'getAvailableInvestmentProducts']);
     Route::apiResource('investment-products', InvestmentProductController::class);
@@ -149,6 +151,7 @@ Route::middleware(['auth:api'])->prefix('v1')->group(function () {
     // Investment Payouts
     Route::get('investment-payouts', [InvestmentPayoutController::class, 'index']);
     Route::post('investment-payouts/sync-legacy', [InvestmentPayoutController::class, 'generateLegacyPayouts']);
+    Route::post('investment-payouts/send-bulk-sms', [InvestmentPayoutController::class, 'sendBulkSms']);
     Route::patch('investment-payouts/{id}/status', [InvestmentPayoutController::class, 'updateStatus']);
 
     // Expired Business Routes

@@ -31,6 +31,7 @@ class PermissionsSeeder extends Seeder
             ['name' => 'User Update', 'group_name' => 'User Management Permissions'],
             ['name' => 'User Delete', 'group_name' => 'User Management Permissions'],
             ['name' => 'User Toggle Status', 'group_name' => 'User Management Permissions'],
+            ['name' => 'Employee History Index', 'group_name' => 'User Management Permissions'],
 
             /* Level Management */
             ['name' => 'Level Index', 'group_name' => 'Level Management Permissions'],
