@@ -151,6 +151,7 @@ Route::middleware(['auth:api'])->prefix('v1')->group(function () {
     // Investment Payouts
     Route::get('investment-payouts', [InvestmentPayoutController::class, 'index']);
     Route::post('investment-payouts/sync-legacy', [InvestmentPayoutController::class, 'generateLegacyPayouts']);
+    Route::post('investment-payouts/send-bulk-sms', [InvestmentPayoutController::class, 'sendBulkSms']);
     Route::patch('investment-payouts/{id}/status', [InvestmentPayoutController::class, 'updateStatus']);
 
     // Expired Business Routes
