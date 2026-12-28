@@ -399,7 +399,7 @@ class InvestmentPayoutController extends Controller implements HasMiddleware
                     $smsMessage = "Dear {$customerName},\n\n" .
                         "Policy No: {$policyNumber}\n\n" .
                         "Due to the long weekend, your monthly payout will be credited on {$creditDate}. We apologize for any inconvenience caused.\n\n" .
-                        "Note: If you have already received your payout, please ignore this message.\n\n" .
+                        "Note: If you have already received your monthly payout, please ignore this message.\n\n" .
                         "Thank you for choosing CDP Empire (Pvt) Ltd.\n" .
                         "Hotline: +94 114 007 007";
                 }
