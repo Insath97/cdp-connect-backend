@@ -45,7 +45,7 @@ class InvestmentPayoutController extends Controller implements HasMiddleware
                     $q->select('id', 'policy_number', 'customer_id', 'branch_id', 'investment_product_id', 'target_period_key', 'created_by', 'customer_bank_detail_id');
                 },
                 'investment.customer' => function($q) {
-                    $q->select('id', 'full_name', 'customer_code', 'id_number')->with(['bankDetails' => function($bq) {
+                    $q->select('id', 'full_name', 'customer_code', 'id_number', 'phone_primary')->with(['bankDetails' => function($bq) {
                         $bq->select('id', 'customer_id', 'bank_name', 'branch_name', 'account_number');
                     }]);
                 },
@@ -100,7 +100,8 @@ class InvestmentPayoutController extends Controller implements HasMiddleware
                 $query->whereHas('investment', function ($q) use ($search) {
                     $q->where('policy_number', 'like', "%{$search}%")
                       ->orWhereHas('customer', function ($cq) use ($search) {
-                          $cq->where('full_name', 'like', "%{$search}%");
+                          $cq->where('full_name', 'like', "%{$search}%")
+                             ->orWhere('phone_primary', 'like', "%{$search}%");
                       });
                 });
             }
