@@ -32,7 +32,8 @@ use App\Http\Controllers\V1\BillingController;
 use App\Http\Controllers\V1\ExpiredBusinessController;
 use App\Http\Controllers\V1\InvestmentNocController;
 use App\Http\Controllers\V1\ChannelController;
-// use App\Http\Controllers\V1\RenewalController;
+use App\Http\Controllers\V1\RenewalController;
+use App\Http\Controllers\V1\SystemSettingController;
 use Illuminate\Support\Facades\Route;
 
 /* public routes */
@@ -145,8 +146,15 @@ Route::middleware(['auth:api'])->prefix('v1')->group(function () {
     Route::patch('billings/{id}/status', [BillingController::class, 'updateStatus']);
 
     // Renewal Routes
-    // Route::get('renewals', [RenewalController::class, 'index']);
-    // Route::get('renewals/demo', [RenewalController::class, 'index_demo']);
+    Route::get('renewals', [RenewalController::class, 'index']);
+    Route::get('renewals/{id}', [RenewalController::class, 'show']);
+    Route::post('renewals/{id}/send-otp', [RenewalController::class, 'sendOtp']);
+    Route::post('renewals/{id}/resend-otp', [RenewalController::class, 'resendOtp']);
+    Route::post('renewals/{id}/verify', [RenewalController::class, 'verifyAndRenew']);
+
+    // System Settings Routes
+    Route::get('system-settings', [SystemSettingController::class, 'index']);
+    Route::put('system-settings', [SystemSettingController::class, 'update']);
 
     // Investment Payouts
     Route::get('investment-payouts', [InvestmentPayoutController::class, 'index']);

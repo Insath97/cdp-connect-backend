@@ -192,6 +192,11 @@ class PermissionsSeeder extends Seeder
 
             /* Renewal Management */
             ['name' => 'Renewal Index', 'group_name' => 'Renewal Management Permissions'],
+            ['name' => 'Renewal Create', 'group_name' => 'Renewal Management Permissions'],
+
+            /* System Setting Management */
+            ['name' => 'System Setting Index', 'group_name' => 'System Setting Management Permissions'],
+            ['name' => 'System Setting Update', 'group_name' => 'System Setting Management Permissions'],
 
             /* Expired Investment Management */
             ['name' => 'Expired Investment Index', 'group_name' => 'Expired Investment Management Permissions'],

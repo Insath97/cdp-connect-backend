@@ -33,6 +33,10 @@ class Investment extends Model
         'payment_proof',
         'business_type',
         'investment_type',
+        'is_renewal',
+        'renewed_from_investment_id',
+        'renewal_bonus_percentage',
+        'renewal_bonus_amount',
         'status',
         'created_by',
         'unit_head_id',
@@ -72,7 +76,10 @@ class Investment extends Model
         'investment_amount' => 'decimal:2',
         'initial_payment' => 'decimal:2',
         'monthly_payment_amount' => 'decimal:2',
-        'admin_cost_amount' => 'decimal:2'
+        'admin_cost_amount' => 'decimal:2',
+        'is_renewal' => 'boolean',
+        'renewal_bonus_percentage' => 'decimal:2',
+        'renewal_bonus_amount' => 'decimal:2',
     ];
 
     public function billing()
@@ -153,5 +160,15 @@ class Investment extends Model
     public function noc()
     {
         return $this->hasOne(InvestmentNoc::class);
+    }
+
+    public function renewedFromInvestment()
+    {
+        return $this->belongsTo(Investment::class, 'renewed_from_investment_id');
+    }
+
+    public function renewedInvestment()
+    {
+        return $this->hasOne(Investment::class, 'renewed_from_investment_id');
     }
 }

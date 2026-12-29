@@ -104,10 +104,11 @@ class ExpiredBusinessController extends Controller implements HasMiddleware
                 },
             ]);
 
-            // Only consider records whose investment is expired
-            $query->whereHas('investment', function ($q) {
-                $q->where('status', 'expired');
-            });
+            // Only consider records whose investment is expired and not renewed
+            $query->where('is_renewed', false)
+                ->whereHas('investment', function ($q) {
+                    $q->where('status', 'expired');
+                });
 
             // 3. Hierarchy Visibility Logic
             if ($user->hasRole('Branch Coordinator')) {
@@ -352,11 +353,18 @@ class ExpiredBusinessController extends Controller implements HasMiddleware
                 }
             }
 
-            // Critical check: Investment must be expired
+            // Critical check: Investment must be expired and not already renewed
             if (! $item->investment || $item->investment->status !== 'expired') {
                 return response()->json([
                     'status' => 'error',
                     'message' => 'Only expired investments can be verified and settled.',
+                ], 422);
+            }
+
+            if ($item->is_renewed) {
+                return response()->json([
+                    'status' => 'error',
+                    'message' => 'This expired investment has already been renewed.',
                 ], 422);
             }
 
@@ -528,11 +536,18 @@ class ExpiredBusinessController extends Controller implements HasMiddleware
                 }
             }
 
-            // Critical check: Investment must be expired
+            // Critical check: Investment must be expired and not already renewed
             if (! $item->investment || $item->investment->status !== 'expired') {
                 return response()->json([
                     'status' => 'error',
                     'message' => 'Only expired investments can be verified and settled.',
+                ], 422);
+            }
+
+            if ($item->is_renewed) {
+                return response()->json([
+                    'status' => 'error',
+                    'message' => 'This expired investment has already been renewed.',
                 ], 422);
             }
 
@@ -832,6 +847,13 @@ class ExpiredBusinessController extends Controller implements HasMiddleware
                 return response()->json([
                     'status' => 'error',
                     'message' => 'Only expired investments can be settled.',
+                ], 422);
+            }
+
+            if ($item->is_renewed) {
+                return response()->json([
+                    'status' => 'error',
+                    'message' => 'This expired investment has already been renewed.',
                 ], 422);
             }
 
