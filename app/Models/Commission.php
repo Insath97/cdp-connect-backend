@@ -40,6 +40,27 @@ class Commission extends Model
 
         $amount = (float) $investment->investment_amount;
 
+        // Renewal Investment Rule: Sales agent receives ONLY renewal commission; NO parent override commission (ORC)
+        if ($investment->is_renewal) {
+            if ($investment->unit_head_id) {
+                $renewalPct = (float) SystemSetting::getSetting('renewal_commission_percentage', 0);
+                $renewalCommissionAmount = ($amount * $renewalPct) / 100;
+
+                self::create([
+                    'investment_id' => $investment->id,
+                    'user_id' => $investment->unit_head_id,
+                    'investment_amount' => $amount,
+                    'commission_amount' => round($renewalCommissionAmount, 2),
+                    'commission_percentage' => $renewalPct,
+                    'tier' => 'unit_head',
+                    'period_key' => $investment->target_period_key,
+                    'status' => 'pending',
+                ]);
+            }
+
+            return;
+        }
+
         // Eligible Level IDs: 23=TL, 24=GL, 25=SC, 26=C
         $eligibleLevels = [23, 24, 25, 26]; // Added new levels based on LevelSeeder
 

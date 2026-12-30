@@ -15,6 +15,10 @@ class ExpiredInvestment extends Model
         'branch_id',
         'investment_amount',
         'status',
+        'is_renewed',
+        'renewed_investment_id',
+        'renewed_at',
+        'renewed_by',
         'verification_status',
         'verified_at',
         'verified_by',
@@ -35,7 +39,9 @@ class ExpiredInvestment extends Model
         'investment_amount' => 'decimal:2',
         'paid_at' => 'datetime',
         'verified_at' => 'datetime',
+        'renewed_at' => 'datetime',
         'is_account_changed' => 'boolean',
+        'is_renewed' => 'boolean',
     ];
 
     public function investment()
@@ -56,6 +62,16 @@ class ExpiredInvestment extends Model
     public function paidBy()
     {
         return $this->belongsTo(User::class, 'paid_by');
+    }
+
+    public function renewedInvestment()
+    {
+        return $this->belongsTo(Investment::class, 'renewed_investment_id');
+    }
+
+    public function renewedBy()
+    {
+        return $this->belongsTo(User::class, 'renewed_by');
     }
 
     public function verifiedBy()

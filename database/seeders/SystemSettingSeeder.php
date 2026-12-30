@@ -22,6 +22,14 @@ class SystemSettingSeeder extends Seeder
                 'key' => 'admin_cost',
                 'value' => '0.15',
             ],
+            [
+                'key' => 'renewal_bonus_percentage',
+                'value' => '2.00',
+            ],
+            [
+                'key' => 'renewal_commission_percentage',
+                'value' => '2.00',
+            ],
         ];
 
         foreach ($settings as $setting) {
