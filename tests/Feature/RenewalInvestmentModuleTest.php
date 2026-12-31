@@ -221,21 +221,24 @@ class RenewalInvestmentModuleTest extends TestCase
                 'settings' => [
                     'renewal_bonus_percentage' => '3.50',
                     'renewal_commission_percentage' => '1.50',
+                    'renewal_override_commission_percentage' => '10.00',
                 ],
             ]);
 
         $updateResp->assertStatus(200);
         $this->assertEquals('3.50', SystemSetting::getSetting('renewal_bonus_percentage'));
         $this->assertEquals('1.50', SystemSetting::getSetting('renewal_commission_percentage'));
+        $this->assertEquals('10.00', SystemSetting::getSetting('renewal_override_commission_percentage'));
     }
 
     public function test_full_renewal_otp_clone_hide_from_expired_and_approve_flow()
     {
         $token = auth('api')->login($this->adminUser);
 
-        // 1. Configure system settings: 2.5% renewal bonus, 1.5% renewal commission
+        // 1. Configure system settings: 2.5% renewal bonus, 1.5% renewal commission, 10% renewal override commission (ORC)
         SystemSetting::setSetting('renewal_bonus_percentage', '2.50');
         SystemSetting::setSetting('renewal_commission_percentage', '1.50');
+        SystemSetting::setSetting('renewal_override_commission_percentage', '10.00');
 
         // 2. Inactive agent blocked on send-otp
         $inactiveResp = $this->withHeaders(['Authorization' => "Bearer {$token}"])
@@ -312,12 +315,20 @@ class RenewalInvestmentModuleTest extends TestCase
             ->patchJson("/api/v1/investments/{$newInvId}/approve");
         $approveResp->assertStatus(200);
 
-        // 7. Verify Commissions: ONLY renewal commission for newAgent (1.5% of 100,000 = 1,500), NO parent ORC!
+        // 7. Verify Commissions: renewal commission for newAgent (1.5% of 100,000 = 1,500) + parent ORC (10% of 1,500 = 150)
         $commissions = Commission::where('investment_id', $newInvId)->get();
-        $this->assertCount(1, $commissions);
-        $this->assertEquals($this->newAgent->id, $commissions->first()->user_id);
-        $this->assertEquals('unit_head', $commissions->first()->tier);
-        $this->assertEquals(1500.00, (float) $commissions->first()->commission_amount);
+        $this->assertCount(2, $commissions);
+
+        $unitHeadComm = $commissions->firstWhere('tier', 'unit_head');
+        $parentComm = $commissions->firstWhere('tier', 'parent');
+
+        $this->assertNotNull($unitHeadComm);
+        $this->assertEquals($this->newAgent->id, $unitHeadComm->user_id);
+        $this->assertEquals(1500.00, (float) $unitHeadComm->commission_amount);
+
+        $this->assertNotNull($parentComm);
+        $this->assertEquals($this->parentAgent->id, $parentComm->user_id);
+        $this->assertEquals(150.00, (float) $parentComm->commission_amount);
 
         // 8. Verify Hierarchy Targets reduced as usual (both newAgent and parentAgent)
         $currentMonth = Carbon::now()->format('Y-m');

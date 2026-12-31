@@ -40,9 +40,13 @@ class Commission extends Model
 
         $amount = (float) $investment->investment_amount;
 
-        // Renewal Investment Rule: Sales agent receives ONLY renewal commission; NO parent override commission (ORC)
+        // Eligible Level IDs: 23=TL, 24=GL, 25=SC, 26=C
+        $eligibleLevels = [23, 24, 25, 26]; // Added new levels based on LevelSeeder
+
+        // Renewal Investment Rule: Sales agent receives renewal commission and parent receives renewal override commission (ORC) from SystemSetting
         if ($investment->is_renewal) {
             if ($investment->unit_head_id) {
+                $unitHead = $investment->unitHead;
                 $renewalPct = (float) SystemSetting::getSetting('renewal_commission_percentage', 0);
                 $renewalCommissionAmount = ($amount * $renewalPct) / 100;
 
@@ -56,13 +60,38 @@ class Commission extends Model
                     'period_key' => $investment->target_period_key,
                     'status' => 'pending',
                 ]);
+
+                // Parent Renewal Override Commission (ORC)
+                $renewalOverridePct = (float) SystemSetting::getSetting('renewal_override_commission_percentage', 0);
+                if ($renewalOverridePct > 0 && $unitHead && $unitHead->user_type !== 'admin' && $unitHead->parent_user_id) {
+                    $parent = \App\Models\User::find($unitHead->parent_user_id);
+
+                    if ($parent && $parent->user_type !== 'admin') {
+                        $isEligibleParent = false;
+                        if ($investment->investment_type === 'direct') {
+                            $isEligibleParent = ($unitHead->level_id == 26) && ($parent->level_id >= 1 && $parent->level_id <= 26);
+                        } else {
+                            $isEligibleParent = in_array($parent->level_id, $eligibleLevels);
+                        }
+
+                        if ($isEligibleParent) {
+                            self::create([
+                                'investment_id' => $investment->id,
+                                'user_id' => $unitHead->parent_user_id,
+                                'investment_amount' => $amount,
+                                'commission_amount' => round(($renewalCommissionAmount * $renewalOverridePct) / 100, 2),
+                                'commission_percentage' => $renewalOverridePct,
+                                'tier' => 'parent',
+                                'period_key' => $investment->target_period_key,
+                                'status' => 'pending',
+                            ]);
+                        }
+                    }
+                }
             }
 
             return;
         }
-
-        // Eligible Level IDs: 23=TL, 24=GL, 25=SC, 26=C
-        $eligibleLevels = [23, 24, 25, 26]; // Added new levels based on LevelSeeder
 
         // 2. Unit Head Commission
         if ($investment->unit_head_id) {

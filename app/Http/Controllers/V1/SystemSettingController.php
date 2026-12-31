@@ -71,7 +71,7 @@ class SystemSettingController extends Controller implements HasMiddleware
 
             if ($request->filled('settings') && is_array($request->settings)) {
                 foreach ($request->settings as $key => $value) {
-                    if (in_array($key, ['renewal_bonus_percentage', 'renewal_commission_percentage', 'admin_cost'])) {
+                    if (in_array($key, ['renewal_bonus_percentage', 'renewal_commission_percentage', 'renewal_override_commission_percentage', 'admin_cost'])) {
                         if (!is_numeric($value) || (float) $value < 0) {
                             return response()->json([
                                 'status' => 'error',
@@ -85,7 +85,7 @@ class SystemSettingController extends Controller implements HasMiddleware
                 $key = (string) $request->key;
                 $value = $request->value;
 
-                if (in_array($key, ['renewal_bonus_percentage', 'renewal_commission_percentage', 'admin_cost'])) {
+                if (in_array($key, ['renewal_bonus_percentage', 'renewal_commission_percentage', 'renewal_override_commission_percentage', 'admin_cost'])) {
                     if (!is_numeric($value) || (float) $value < 0) {
                         return response()->json([
                             'status' => 'error',

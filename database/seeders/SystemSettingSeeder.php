@@ -30,6 +30,10 @@ class SystemSettingSeeder extends Seeder
                 'key' => 'renewal_commission_percentage',
                 'value' => '2.00',
             ],
+            [
+                'key' => 'renewal_override_commission_percentage',
+                'value' => '1.00',
+            ],
         ];
 
         foreach ($settings as $setting) {

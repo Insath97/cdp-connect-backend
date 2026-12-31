@@ -92,16 +92,18 @@ class RenewalController extends Controller implements HasMiddleware
 
             $bonusPct = (float) SystemSetting::getSetting('renewal_bonus_percentage', 0);
             $commissionPct = (float) SystemSetting::getSetting('renewal_commission_percentage', 0);
+            $overrideCommissionPct = (float) SystemSetting::getSetting('renewal_override_commission_percentage', 0);
 
             $records = $query->orderBy('id', 'desc')->paginate($perPage);
 
-            $records->getCollection()->transform(function ($item) use ($bonusPct, $commissionPct) {
+            $records->getCollection()->transform(function ($item) use ($bonusPct, $commissionPct, $overrideCommissionPct) {
                 $originalAmount = (float) ($item->investment->investment_amount ?? $item->investment_amount ?? 0);
                 $item->renewal_preview = [
                     'original_investment_amount' => round($originalAmount, 2),
                     'renewal_bonus_percentage' => $bonusPct,
                     'renewal_bonus_amount' => round(($originalAmount * $bonusPct) / 100, 2),
                     'renewal_commission_percentage' => $commissionPct,
+                    'renewal_override_commission_percentage' => $overrideCommissionPct,
                 ];
                 return $item;
             });
@@ -147,6 +149,7 @@ class RenewalController extends Controller implements HasMiddleware
 
             $bonusPct = (float) SystemSetting::getSetting('renewal_bonus_percentage', 0);
             $commissionPct = (float) SystemSetting::getSetting('renewal_commission_percentage', 0);
+            $overrideCommissionPct = (float) SystemSetting::getSetting('renewal_override_commission_percentage', 0);
             $originalAmount = (float) ($item->investment->investment_amount ?? $item->investment_amount ?? 0);
 
             $item->renewal_preview = [
@@ -154,6 +157,7 @@ class RenewalController extends Controller implements HasMiddleware
                 'renewal_bonus_percentage' => $bonusPct,
                 'renewal_bonus_amount' => round(($originalAmount * $bonusPct) / 100, 2),
                 'renewal_commission_percentage' => $commissionPct,
+                'renewal_override_commission_percentage' => $overrideCommissionPct,
             ];
 
             return response()->json([
