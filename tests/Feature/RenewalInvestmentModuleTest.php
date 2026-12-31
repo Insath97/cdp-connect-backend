@@ -36,6 +36,7 @@ class RenewalInvestmentModuleTest extends TestCase
     protected $newAgent;
     protected $inactiveAgent;
     protected $branch;
+    protected $newBranch;
     protected $product;
     protected $customer;
     protected $expiredInvestmentRecord;
@@ -78,6 +79,19 @@ class RenewalInvestmentModuleTest extends TestCase
             'region_id' => $region->id,
             'province_id' => $province->id,
             'phone_primary' => '0112345678',
+            'opening_date' => '2026-01-01',
+            'is_active' => true,
+        ]);
+
+        $this->newBranch = Branch::create([
+            'name' => 'Kandy Branch',
+            'code' => 'KDY',
+            'address_line1' => 'No. 45, Peradeniya Road',
+            'city' => 'Kandy',
+            'zone_id' => $zone->id,
+            'region_id' => $region->id,
+            'province_id' => $province->id,
+            'phone_primary' => '0812345678',
             'opening_date' => '2026-01-01',
             'is_active' => true,
         ]);
@@ -144,12 +158,13 @@ class RenewalInvestmentModuleTest extends TestCase
             'is_active' => false,
         ]);
 
-        $currentMonth = Carbon::now()->format('Y-m');
+        $customReservationDate = Carbon::now()->addMonth()->startOfMonth()->addDays(14);
+        $customPeriodKey = $customReservationDate->format('Y-m');
         foreach ([$this->parentAgent, $this->originalAgent, $this->newAgent] as $agent) {
             Target::create([
                 'user_id' => $agent->id,
                 'period_type' => 'month',
-                'period_key' => $currentMonth,
+                'period_key' => $customPeriodKey,
                 'target_amount' => 1000000,
                 'achieved_amount' => 0,
                 'current_amount' => 1000000,
@@ -252,9 +267,15 @@ class RenewalInvestmentModuleTest extends TestCase
         $smsMock->shouldReceive('sendSms')->twice()->andReturn(true);
         $this->app->instance(SmsService::class, $smsMock);
 
+        $customReservationDate = Carbon::now()->addMonth()->startOfMonth()->addDays(14);
+        $customReservationDateStr = $customReservationDate->toDateString();
+        $customPeriodKey = $customReservationDate->format('Y-m');
+
         $otpResp = $this->withHeaders(['Authorization' => "Bearer {$token}"])
             ->postJson("/api/v1/renewals/{$this->expiredInvestmentRecord->id}/send-otp", [
                 'unit_head_id' => $this->newAgent->id,
+                'branch_id' => $this->newBranch->id,
+                'reservation_date' => $customReservationDateStr,
             ]);
         $otpResp->assertStatus(200);
 
@@ -262,6 +283,8 @@ class RenewalInvestmentModuleTest extends TestCase
         $cooldownResp = $this->withHeaders(['Authorization' => "Bearer {$token}"])
             ->postJson("/api/v1/renewals/{$this->expiredInvestmentRecord->id}/resend-otp", [
                 'unit_head_id' => $this->newAgent->id,
+                'branch_id' => $this->newBranch->id,
+                'reservation_date' => $customReservationDateStr,
             ]);
         $cooldownResp->assertStatus(429);
 
@@ -272,6 +295,8 @@ class RenewalInvestmentModuleTest extends TestCase
         $resendResp = $this->withHeaders(['Authorization' => "Bearer {$token}"])
             ->postJson("/api/v1/renewals/{$this->expiredInvestmentRecord->id}/resend-otp", [
                 'unit_head_id' => $this->newAgent->id,
+                'branch_id' => $this->newBranch->id,
+                'reservation_date' => $customReservationDateStr,
             ]);
         $resendResp->assertStatus(200);
         $this->assertTrue($resendResp->json('data.is_resent'));
@@ -282,21 +307,27 @@ class RenewalInvestmentModuleTest extends TestCase
         $this->assertNotNull($otpRecord);
         $this->assertTrue($otpRecord->is_resent);
 
-        // 4. Verify OTP & clone investment
+        // 4. Verify OTP & clone investment with new branch & custom reservation_date
         $verifyResp = $this->withHeaders(['Authorization' => "Bearer {$token}"])
             ->postJson("/api/v1/renewals/{$this->expiredInvestmentRecord->id}/verify", [
                 'otp' => $otpRecord->otp,
                 'unit_head_id' => $this->newAgent->id,
+                'branch_id' => $this->newBranch->id,
+                'reservation_date' => $customReservationDateStr,
             ]);
 
         $verifyResp->assertStatus(201);
         $newInvId = $verifyResp->json('data.new_investment.id');
 
-        // Original amount only! Bonus stored separately
+        // Original amount only! Bonus stored separately; new branch & reservation_date applied
         $this->assertEquals(100000.00, (float) $verifyResp->json('data.new_investment.investment_amount'));
         $this->assertTrue($verifyResp->json('data.new_investment.is_renewal'));
         $this->assertEquals('pending', $verifyResp->json('data.new_investment.status'));
         $this->assertEquals($this->newAgent->id, $verifyResp->json('data.new_investment.unit_head_id'));
+        $this->assertEquals($this->newBranch->id, $verifyResp->json('data.new_investment.branch_id'));
+        $this->assertEquals($customPeriodKey, $verifyResp->json('data.new_investment.target_period_key'));
+        $this->assertStringStartsWith('APP-KDY-', $verifyResp->json('data.new_investment.application_number'));
+        $this->assertStringStartsWith('KDY-', $verifyResp->json('data.new_investment.sales_code'));
         $this->assertEquals(2500.00, (float) $verifyResp->json('data.renewal_bonus_amount'));
 
         // 5. Verify renewed investment is hidden from Expired Business AND Renewals eligible list
@@ -330,10 +361,9 @@ class RenewalInvestmentModuleTest extends TestCase
         $this->assertEquals($this->parentAgent->id, $parentComm->user_id);
         $this->assertEquals(150.00, (float) $parentComm->commission_amount);
 
-        // 8. Verify Hierarchy Targets reduced as usual (both newAgent and parentAgent)
-        $currentMonth = Carbon::now()->format('Y-m');
-        $newAgentTarget = Target::where('user_id', $this->newAgent->id)->where('period_key', $currentMonth)->first();
-        $parentTarget = Target::where('user_id', $this->parentAgent->id)->where('period_key', $currentMonth)->first();
+        // 8. Verify Hierarchy Targets reduced as usual for the custom reservation_date's period
+        $newAgentTarget = Target::where('user_id', $this->newAgent->id)->where('period_key', $customPeriodKey)->first();
+        $parentTarget = Target::where('user_id', $this->parentAgent->id)->where('period_key', $customPeriodKey)->first();
 
         $this->assertEquals(100000.00, (float) $newAgentTarget->achieved_amount);
         $this->assertEquals(900000.00, (float) $newAgentTarget->current_amount);

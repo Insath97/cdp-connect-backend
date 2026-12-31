@@ -196,21 +196,9 @@ class RenewalController extends Controller implements HasMiddleware
     private function dispatchRenewalOtp(Request $request, SmsService $smsService, $id, bool $isResent)
     {
         try {
-            $request->validate([
-                'unit_head_id' => [
-                    'nullable',
-                    'exists:users,id',
-                    function ($attribute, $value, $fail) {
-                        $agent = User::find($value);
-                        if ($agent && !$agent->is_active) {
-                            $fail('The selected sales agent is inactive. Please select an active agent.');
-                        }
-                    },
-                ],
-                'investment_product_id' => 'nullable|exists:investment_products,id',
-            ]);
-
             $user = Auth::guard('api')->user();
+            $request->validate($this->renewalSetupRules($user));
+
             $item = $this->findEligibleRecord($id);
 
             if (!$item) {
@@ -228,8 +216,8 @@ class RenewalController extends Controller implements HasMiddleware
                 return $eligibilityError;
             }
 
-            // Validate agent target for current period if non-admin
-            $selectedUnitHeadId = $request->input('unit_head_id', $item->investment->unit_head_id);
+            // Validate agent target for the reservation date's period if non-admin
+            $selectedUnitHeadId = $request->input('unit_head_id') ?: $item->investment->unit_head_id;
             $selectedAgent = User::find($selectedUnitHeadId);
             if (!$selectedAgent || !$selectedAgent->is_active) {
                 return response()->json([
@@ -238,16 +226,20 @@ class RenewalController extends Controller implements HasMiddleware
                 ], 422);
             }
 
-            $currentPeriodKey = Carbon::now()->format('Y-m');
+            $reservationDate = $request->filled('reservation_date')
+                ? Carbon::parse($request->reservation_date)
+                : Carbon::now();
+            $targetPeriodKey = $reservationDate->format('Y-m');
+
             if ($selectedAgent->user_type !== 'admin') {
                 $targetExists = Target::where('user_id', $selectedAgent->id)
-                    ->where('period_key', $currentPeriodKey)
+                    ->where('period_key', $targetPeriodKey)
                     ->exists();
 
                 if (!$targetExists) {
                     return response()->json([
                         'status' => 'error',
-                        'message' => "The selected sales agent does not have a target assigned for the period {$currentPeriodKey}. Please assign a target first.",
+                        'message' => "The selected sales agent does not have a target assigned for the period {$targetPeriodKey}. Please assign a target first.",
                     ], 422);
                 }
             }
@@ -370,23 +362,9 @@ class RenewalController extends Controller implements HasMiddleware
     {
         DB::beginTransaction();
         try {
-            $request->validate([
-                'otp' => 'required|string|size:6',
-                'unit_head_id' => [
-                    'nullable',
-                    'exists:users,id',
-                    function ($attribute, $value, $fail) {
-                        $agent = User::find($value);
-                        if ($agent && !$agent->is_active) {
-                            $fail('The selected sales agent is inactive. Please select an active agent.');
-                        }
-                    },
-                ],
-                'investment_product_id' => 'nullable|exists:investment_products,id',
-                'notes' => 'nullable|string|max:1000',
-            ]);
-
             $user = Auth::guard('api')->user();
+            $request->validate($this->renewalSetupRules($user, true));
+
             $item = $this->findEligibleRecord($id);
 
             if (!$item) {
@@ -451,7 +429,7 @@ class RenewalController extends Controller implements HasMiddleware
             }
 
             // Determine Sales Agent (allow changing sales agent, must be active)
-            $selectedUnitHeadId = $request->input('unit_head_id', $oldInvestment->unit_head_id);
+            $selectedUnitHeadId = $request->input('unit_head_id') ?: $oldInvestment->unit_head_id;
             $selectedAgent = User::find($selectedUnitHeadId);
 
             if (!$selectedAgent || !$selectedAgent->is_active) {
@@ -462,7 +440,9 @@ class RenewalController extends Controller implements HasMiddleware
                 ], 422);
             }
 
-            $reservationDate = Carbon::now();
+            $reservationDate = $request->filled('reservation_date')
+                ? Carbon::parse($request->reservation_date)
+                : Carbon::now();
             $targetPeriodKey = $reservationDate->format('Y-m');
 
             if ($selectedAgent->user_type !== 'admin') {
@@ -482,8 +462,9 @@ class RenewalController extends Controller implements HasMiddleware
             // Mark OTP as verified
             $otpRecord->update(['verified_at' => now()]);
 
-            // Generate Application Number & Sales Code (consistent with InvestmentController::store)
-            $branch = Branch::findOrFail($oldInvestment->branch_id);
+            // Generate Application Number & Sales Code using selected branch & reservation date
+            $selectedBranchId = $request->input('branch_id') ?: $oldInvestment->branch_id;
+            $branch = Branch::findOrFail($selectedBranchId);
             $yymm = $reservationDate->format('ym');
             $appPrefix = 'APP-' . $branch->code . '-' . $yymm;
 
@@ -516,7 +497,7 @@ class RenewalController extends Controller implements HasMiddleware
                 'reservation_date' => $reservationDate->toDateString(),
                 'target_period_key' => $targetPeriodKey,
                 'customer_id' => $oldInvestment->customer_id,
-                'branch_id' => $oldInvestment->branch_id,
+                'branch_id' => $selectedBranchId,
                 'investment_product_id' => $request->input('investment_product_id', $oldInvestment->investment_product_id),
                 'beneficiary_id' => $oldInvestment->beneficiary_id,
                 'customer_bank_detail_id' => $oldInvestment->customer_bank_detail_id,
@@ -600,6 +581,51 @@ class RenewalController extends Controller implements HasMiddleware
                 'error' => $th->getMessage(),
             ], 500);
         }
+    }
+
+    /**
+     * Build shared validation rules for renewal setup (agent, branch, reservation date, product, and optional OTP).
+     */
+    private function renewalSetupRules($user, bool $requireOtp = false): array
+    {
+        $rules = [
+            'unit_head_id' => [
+                'nullable',
+                'exists:users,id',
+                function ($attribute, $value, $fail) {
+                    $agent = User::find($value);
+                    if ($agent && !$agent->is_active) {
+                        $fail('The selected sales agent is inactive. Please select an active agent.');
+                    }
+                },
+            ],
+            'branch_id' => [
+                'nullable',
+                'exists:branches,id',
+                function ($attribute, $value, $fail) use ($user) {
+                    $branch = Branch::find($value);
+                    if ($branch && !$branch->is_active) {
+                        $fail('The selected branch is inactive. Please select an active branch.');
+                        return;
+                    }
+                    if ($user && $user->hasRole('Branch Coordinator')) {
+                        $assignedBranchIds = $user->assignedBranches()->pluck('branches.id')->toArray();
+                        if (!in_array($value, $assignedBranchIds)) {
+                            $fail('The selected branch is not assigned to you.');
+                        }
+                    }
+                },
+            ],
+            'reservation_date' => 'nullable|date',
+            'investment_product_id' => 'nullable|exists:investment_products,id',
+        ];
+
+        if ($requireOtp) {
+            $rules['otp'] = 'required|string|size:6';
+            $rules['notes'] = 'nullable|string|max:1000';
+        }
+
+        return $rules;
     }
 
     /**
